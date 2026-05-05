@@ -28,12 +28,21 @@ def connect_to_atlas():
     """Connect to MongoDB Atlas"""
     try:
         print("\n[1] Connecting to MongoDB Atlas...")
-        client = MongoClient(ATLAS_URI, serverSelectionTimeoutMS=10000)
+        print(f"   Using connection string: {ATLAS_URI[:50]}...")
+        
+        # Try with SSL disabled first
+        client = MongoClient(
+            ATLAS_URI, 
+            serverSelectionTimeoutMS=10000,
+            connectTimeoutMS=30000,
+            tlsInsecure=True
+        )
         client.admin.command('ping')
         print("✅ Successfully connected to MongoDB Atlas")
         return client
-    except ServerSelectionTimeoutError:
+    except ServerSelectionTimeoutError as e:
         print("❌ Failed to connect to MongoDB Atlas. Check your connection string and network.")
+        print(f"   Error: {str(e)[:200]}")
         return None
     except Exception as e:
         print(f"❌ Error connecting to Atlas: {e}")
