@@ -41,7 +41,7 @@ def get_db():
     """
     Get database connection with persistent connection pooling.
     Creates connection only once, then reuses for all requests.
-    Prioritizes MongoDB Atlas, falls back to local MongoDB for development.
+    Prioritizes LOCAL MongoDB for offline use, falls back to MongoDB Atlas if available.
     """
     global _client, _db
     
@@ -51,10 +51,30 @@ def get_db():
     
     mongo_uri = _get_mongo_uri()
     local_mongo_uri = _get_local_mongo_uri()
-
-    # Try MongoDB Atlas first so the app uses the cloud database by default.
+    
+    # ========== TRY LOCAL MONGODB FIRST (for offline/no-internet scenarios) ==========
     try:
-        logger.info("[DB] Attempting to connect to MongoDB Atlas...")
+        logger.info("[DB] Attempting to connect to local MongoDB...")
+        _client = MongoClient(
+            local_mongo_uri,
+            serverSelectionTimeoutMS=5000,
+            connectTimeoutMS=5000,
+            # Connection pooling options
+            maxPoolSize=50,
+            minPoolSize=10,
+        )
+        # Test the connection
+        _client.admin.command('ping')
+        logger.info("[DB] ✅ Connected to local MongoDB (PRIMARY - Offline Mode)")
+        _db = _client['NextGenArchitect']
+        setup_admin_indexes(_db)
+        return _db
+    except Exception as local_error:
+        logger.warning("[DB] ❌ Local MongoDB connection failed: %s", local_error)
+    
+    # ========== FALLBACK: Try MongoDB Atlas (cloud) ==========
+    logger.info("[DB] Attempting to connect to MongoDB Atlas...")
+    try:
         _client = MongoClient(
             mongo_uri,
             serverSelectionTimeoutMS=30000,
@@ -76,7 +96,7 @@ def get_db():
         logger.warning("[DB] ❌ Atlas connection failed: %s", atlas_error)
 
         # Some restrictive networks/proxies break strict TLS validation with Atlas.
-        # Try compatibility connections before falling back to local MongoDB.
+        # Try compatibility connections.
         try:
             logger.info("[DB] Retrying Atlas with TLS compatibility options (attempt 1)...")
             _client = MongoClient(
@@ -121,27 +141,13 @@ def get_db():
                 return _db
             except Exception as atlas_compat_error_2:
                 logger.warning("[DB] ❌ Atlas compatibility attempt failed: %s", atlas_compat_error_2)
-        
-        # Fallback to local MongoDB for offline development
-        try:
-            logger.info("[DB] Attempting to connect to local MongoDB (fallback)...")
-            _client = MongoClient(
-                local_mongo_uri,
-                serverSelectionTimeoutMS=5000,
-                # Connection pooling options
-                maxPoolSize=50,
-                minPoolSize=10,
-            )
-            # Test the connection
-            _client.admin.command('ping')
-            logger.info("[DB] ✅ Connected to local MongoDB (with connection pooling)")
-            _db = _client['NextGenArchitect']
-            setup_admin_indexes(_db)
-            return _db
-        except Exception as local_error:
-            logger.warning("[DB] ❌ Local MongoDB connection failed: %s", local_error)
-            logger.error("[DB] ❌ Both Atlas and local connections failed!")
-            raise Exception("Database connection failed. Please ensure MongoDB Atlas is accessible or MongoDB is running locally.")
+                logger.error("[DB] ❌ Both local and Atlas connections failed!")
+                raise Exception(
+                    "Database connection failed.\n"
+                    "For OFFLINE MODE (no internet): Ensure MongoDB is running locally at localhost:27017\n"
+                    "For ONLINE MODE: Ensure MongoDB Atlas is accessible.\n"
+                    "Install local MongoDB from: https://www.mongodb.com/try/download/community"
+                )
 
 def test_connection():
     """
